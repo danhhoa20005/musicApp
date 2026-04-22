@@ -51,11 +51,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:background="@android:color/transparent"
-                app:tabIndicatorFullWidth="false"
                 app:tabIndicatorColor="@color/tab_indicator"
                 app:tabTextColor="@color/tab_text_normal"
                 app:tabSelectedTextColor="@color/tab_text_selected"
                 app:tabRippleColor="@android:color/transparent"
+                app:tabIndicatorFullWidth="false"
                 app:tabMode="auto" />
 
             <!-- ViewPager2: nửa trên -->

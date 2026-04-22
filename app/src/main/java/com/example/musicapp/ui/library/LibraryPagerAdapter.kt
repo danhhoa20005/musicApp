@@ -2,7 +2,7 @@ package com.example.musicapp.ui.library
 
 import androidx.fragment.app.Fragment
 import androidx.viewpager2.adapter.FragmentStateAdapter
-import com.example.musicapp.ui.song.SongListFragment
+import com.example.musicapp.ui.song.createSongListFragment
 
 // LibraryPagerAdapter - cung cấp Fragment cho từng tab theo danh sách trang
 class LibraryPagerAdapter(
@@ -15,6 +15,6 @@ class LibraryPagerAdapter(
 
     // createFragment - tạo Fragment danh sách bài hát theo bộ lọc của tab
     override fun createFragment(position: Int): Fragment {
-        return SongListFragment.newInstance(pages[position].filter)
+        return createSongListFragment(pages[position].filter)
     }
 }

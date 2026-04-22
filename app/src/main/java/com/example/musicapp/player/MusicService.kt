@@ -1,11 +1,10 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
-
 package com.example.musicapp.player
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -17,127 +16,66 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerNotificationManager
-import com.example.musicapp.data.song.SongRepository          // dữ liệu bài hát + meta
-import com.example.musicapp.data.model.Song
+import com.example.musicapp.di.appContainerInstance
+import com.example.musicapp.domain.model.Song
+import com.example.musicapp.domain.player.PlaybackState
+import com.example.musicapp.domain.player.PlayerController
+import com.example.musicapp.domain.usecase.UpdateLastPlayedUseCase
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-// MusicService - Service phát nhạc giữ ExoPlayer, MediaSession, notification
-class MusicService : Service() {
+private const val CHANNEL_ID = "music_channel"
+private const val NOTIFICATION_ID = 1001
 
-    companion object {
-        private const val CHANNEL_ID = "music_channel"   // id kênh thông báo
-        private const val NOTIFICATION_ID = 1001         // id notification
-    }
+// MusicService: implementation Android của PlayerController.
+class MusicService : Service(), PlayerController {
 
-    // LocalBinder - binder cho Activity/Fragment bind vào Service
     inner class LocalBinder : Binder() {
+        // getService: trả về chính service hiện tại cho activity bind.
         fun getService() = this@MusicService
     }
+
     private val binder = LocalBinder()
+    private val updateLastPlayedUseCase: UpdateLastPlayedUseCase by lazy {
+        appContainerInstance(applicationContext).updateLastPlayedUseCase
+    }
+    private val playbackNotificationProvider: PlaybackNotificationProvider by lazy {
+        appContainerInstance(applicationContext).playbackNotificationProvider
+    }
 
-    // player - ExoPlayer chính dùng để phát nhạc
     private lateinit var player: ExoPlayer
-
-    // session - MediaSession để hệ thống (lockscreen, notification, headset…) điều khiển
     private var session: MediaSession? = null
-
-    // notifier - quản lý notification điều khiển nhạc (play/pause, next/prev)
     private var notifier: PlayerNotificationManager? = null
-
-    // playlist - danh sách bài hát hiện tại đang nạp vào player
     private var playlist: List<Song> = emptyList()
 
-    // onCreate - khởi tạo player, session, notification channel, listener
+    private val _playbackState = MutableStateFlow(PlaybackState())
+    override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+    // onCreate: khởi tạo channel, player, session và notifier.
     override fun onCreate() {
         super.onCreate()
-
-        // 1. Tạo kênh thông báo cho việc phát nhạc (bắt buộc từ Android 8+)
-        val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Music Playback",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                setSound(null, null)
-                enableVibration(false)
-                enableLights(false)
-            }
-            nm.createNotificationChannel(ch)
-        }
-
-        // 2. Khởi tạo ExoPlayer + audio attributes để báo cho hệ thống đây là media
-        player = ExoPlayer.Builder(this).build().apply {
-            val attrs = androidx.media3.common.AudioAttributes.Builder()
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .setUsage(C.USAGE_MEDIA)
-                .build()
-            // tham số thứ 2 = true: tự xin/tự trả audio focus
-            setAudioAttributes(attrs, true)
-        }
-
-        // 3. Tạo MediaSession để liên kết player với system UI (lockscreen, BT, car…)
+        createNotificationChannel()
+        createPlayer()
         session = MediaSession.Builder(this, player).build()
-
-        // 4. Tạo notification điều khiển playback gắn với MediaSession + Player
-        notifier = PlaybackNotification.create(
+        notifier = playbackNotificationProvider.create(
             context = this,
-            session = session!!,
+            session = checkNotNull(session),
             player = player,
             channelId = CHANNEL_ID,
             notificationId = NOTIFICATION_ID
         )
-
-        // 5. Lắng nghe sự kiện từ player để:
-        //    - bật/tắt foreground khi play/pause
-        //    - ẩn notification khi dừng
-        //    - cập nhật lastPlayed khi chuyển bài
-        player.addListener(object : Player.Listener {
-
-            // onIsPlayingChanged - player chuyển giữa play/pause
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                // đảm bảo notifier đang trỏ tới player hiện tại
-                notifier?.setPlayer(player)
-
-                if (isPlaying) {
-                    // đang phát → đưa service vào foreground để không bị kill
-                    showForegroundNow("Đang phát nhạc")
-                } else {
-                    // pause → bỏ foreground nhưng giữ notification (stopForeground(false))
-                    stopForeground(false)
-                }
-            }
-
-            // onPlaybackStateChanged - trạng thái tổng thể của player (IDLE, BUFFERING, READY, ENDED)
-            override fun onPlaybackStateChanged(state: Int) {
-                // STATE_ENDED/IDLE → dừng phát hoàn toàn, bỏ player khỏi notifier và ẩn notif
-                if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
-                    notifier?.setPlayer(null)
-                    hideNotification()
-                }
-            }
-
-            // onMediaItemTransition - chuyển sang MediaItem mới (bao gồm lần đầu play)
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val idx = player.currentMediaItemIndex
-                val song = playlist.getOrNull(idx) ?: return
-
-                // mỗi khi sang bài mới → lưu lại thời điểm nghe gần nhất vào DB
-                SongRepository.updateLastPlayed(
-                    applicationContext,
-                    song.id,
-                    System.currentTimeMillis()
-                )
-            }
-        })
+        attachPlayerListener()
+        publishPlaybackState()
     }
 
-    // onStartCommand - giữ Service chạy (START_STICKY) khi hệ thống restart
+    // onStartCommand: giữ service sống khi hệ thống cần khởi động lại.
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
-    // onBind - trả về binder cho Activity/Fragment
+    // onBind: trả binder cho activity hoặc fragment đã bind.
     override fun onBind(intent: Intent?): IBinder = binder
 
-    // onDestroy - giải phóng player, session, notification khi Service bị hủy
+    // onDestroy: giải phóng tài nguyên player và notification.
     override fun onDestroy() {
         hideNotification()
         notifier?.setPlayer(null)
@@ -146,173 +84,201 @@ class MusicService : Service() {
         super.onDestroy()
     }
 
-    // ----------------- API phát nhạc cho UI gọi -----------------
-
-    // setPlaylist - nạp playlist vào player, chọn index bắt đầu, và play nếu được yêu cầu
-    fun setPlaylist(list: List<Song>, startIndex: Int = 0, playNow: Boolean = false) {
+    // setPlaylist: nạp danh sách mới vào player và phát nếu cần.
+    override fun setPlaylist(list: List<Song>, startIndex: Int, playNow: Boolean) {
         playlist = list
-
-        // chuyển List<Song> → List<MediaItem> kèm metadata (title, artist, album)
-        val items = list.map { s ->
-            val meta = MediaMetadata.Builder()
-                .setTitle(s.title)
-                .setArtist(s.artist)
-                .setAlbumTitle(s.album ?: "")
-                .build()
+        val mediaItems = list.map { song ->
             MediaItem.Builder()
-                .setUri(s.uri)
-                .setMediaId(s.id)
-                .setMediaMetadata(meta)
+                .setUri(Uri.parse(song.mediaUri))
+                .setMediaId(song.id)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(song.title)
+                        .setArtist(song.artist)
+                        .setAlbumTitle(song.album ?: "")
+                        .build()
+                )
                 .build()
         }
 
-        // set danh sách mới vào player, chọn index bắt đầu
-        player.setMediaItems(items, startIndex, 0L)
+        player.setMediaItems(mediaItems, startIndex, 0L)
         player.prepare()
-
-        // nếu playNow = true thì play luôn
-        if (playNow) player.play()
-
-        // không gọi updateLastPlayed ở đây, để onMediaItemTransition xử lý cho đồng bộ
+        if (playNow) {
+            player.play()
+        }
+        publishPlaybackState()
     }
 
-    // play - tiếp tục phát
-    fun play() = player.play()
+    // play: tiếp tục phát nhạc.
+    override fun play() = player.play().also { publishPlaybackState() }
 
-    // pause - tạm dừng phát
-    fun pause() = player.pause()
+    // pause: tạm dừng nhạc.
+    override fun pause() = player.pause().also { publishPlaybackState() }
 
-    // toggle - nếu đang play thì pause, đang pause thì play
-    fun toggle() = if (player.isPlaying) pause() else play()
+    // toggle: đổi giữa play và pause.
+    override fun toggle() {
+        if (player.isPlaying) pause() else play()
+    }
 
-    // next - chuyển sang bài tiếp theo, nếu hết danh sách thì quay về bài đầu
-    fun next() {
+    // next: chuyển sang bài tiếp theo hoặc quay đầu danh sách.
+    override fun next() {
         if (player.hasNextMediaItem()) {
             player.seekToNext()
         } else if (player.mediaItemCount > 0) {
-            // không còn next → quay về index 0
             player.seekToDefaultPosition(0)
         }
-        // onMediaItemTransition sẽ được gọi → updateLastPlayed
+        publishPlaybackState()
     }
 
-    // previous - chuyển sang bài trước, nếu không có thì nhảy về bài cuối
-    fun previous() {
+    // previous: chuyển về bài trước hoặc nhảy cuối danh sách.
+    override fun previous() {
         if (player.hasPreviousMediaItem()) {
             player.seekToPrevious()
         } else {
-            val last = player.mediaItemCount - 1
-            if (last >= 0) player.seekToDefaultPosition(last)
+            val lastIndex = player.mediaItemCount - 1
+            if (lastIndex >= 0) {
+                player.seekToDefaultPosition(lastIndex)
+            }
         }
-        // onMediaItemTransition sẽ được gọi → updateLastPlayed
+        publishPlaybackState()
     }
 
-    // seekTo - tua tới vị trí (ms) chỉ định
-    fun seekTo(ms: Int) = player.seekTo(ms.toLong())
-
-    // isPlaying - trả về trạng thái player đang play hay không
-    fun isPlaying() = player.isPlaying
-
-    // duration - tổng thời lượng bài hiện tại (ms, ép >= 0)
-    fun duration() = player.duration.toInt().coerceAtLeast(0)
-
-    // position - vị trí hiện tại trong bài (ms)
-    fun position() = player.currentPosition.toInt()
-
-    // currentSong - trả về Song hiện tại tương ứng với mediaItemIndex
-    fun currentSong() = playlist.getOrNull(player.currentMediaItemIndex)
-
-    // getPlaylist - trả về playlist hiện tại
-    fun getPlaylist() = playlist
-
-    // addPlayerListener - cho UI đăng ký lắng nghe event player trực tiếp
-    fun addPlayerListener(l: Player.Listener) = player.addListener(l)
-
-    // removePlayerListener - huỷ đăng ký listener
-    fun removePlayerListener(l: Player.Listener) = player.removeListener(l)
-
-    // isShuffleOn - trạng thái shuffle hiện tại
-    fun isShuffleOn() = player.shuffleModeEnabled
-
-    // cycleRepeat - xoay vòng chế độ repeat: OFF → ONE → ALL → OFF
-    fun cycleRepeat() {
-        player.repeatMode = when (player.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ONE
-            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ALL
-            else -> Player.REPEAT_MODE_OFF
-        }
+    // seekTo: tua tới vị trí mili giây chỉ định.
+    override fun seekTo(ms: Int) {
+        player.seekTo(ms.toLong())
+        publishPlaybackState()
     }
 
-    // setShuffle - bật/tắt shuffle, có thể reshuffle lại thứ tự
-    fun setShuffle(on: Boolean, reshuffle: Boolean = false) {
-        player.shuffleModeEnabled = on
-        if (on && reshuffle) reshuffleKeepCurrent()
-    }
-
-    // toggleShuffle - đảo trạng thái shuffle, nếu bật thì reshuffle lại
-    fun toggleShuffle() {
+    // toggleShuffle: đảo trạng thái shuffle.
+    override fun toggleShuffle() {
         val turnedOn = !player.shuffleModeEnabled
-        setShuffle(turnedOn, reshuffle = turnedOn)
+        player.shuffleModeEnabled = turnedOn
+        if (turnedOn) {
+            reshuffleKeepCurrent()
+        }
+        publishPlaybackState()
     }
 
-    // reshuffleKeepCurrent - tạo shuffle order mới, giữ nguyên bài hiện tại
-    fun reshuffleKeepCurrent() {
-        val n = player.mediaItemCount
-        if (n <= 1) return
-        val seed = System.currentTimeMillis()
-        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(n, seed))
+    // toggleRepeatOne: đảo trạng thái repeat một bài.
+    override fun toggleRepeatOne() {
+        player.repeatMode = if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+            Player.REPEAT_MODE_OFF
+        } else {
+            Player.REPEAT_MODE_ONE
+        }
+        publishPlaybackState()
     }
 
-    // shufflePlayAll - nạp playlist, bật shuffle và phát toàn bộ ngẫu nhiên
-    fun shufflePlayAll(list: List<Song>) {
-        setPlaylist(list, startIndex = 0, playNow = true)
-        setShuffle(on = true, reshuffle = true)
-        val first = player.currentMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: 0
-        player.seekToDefaultPosition(first)
-    }
-
-    // setRepeatOne - bật/tắt chế độ repeat 1 bài
-    fun setRepeatOne(on: Boolean) {
-        player.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    }
-
-    // toggleRepeatOne - đảo trạng thái repeat 1
-    fun toggleRepeatOne() {
-        val isOne = player.repeatMode == Player.REPEAT_MODE_ONE
-        setRepeatOne(!isOne)
-    }
-
-    // getRepeatMode - trả về repeatMode hiện tại
-    fun getRepeatMode(): Int = player.repeatMode
-
-    // stopAllAndQuit - dừng hẳn player, bỏ foreground và tự tắt Service
+    // stopAllAndQuit: dừng hẳn player và tự tắt service.
+    @Suppress("DEPRECATION")
     fun stopAllAndQuit() {
         runCatching { player.stop() }
         stopForeground(true)
         stopSelf()
+        publishPlaybackState()
     }
 
-    // showForegroundNow - đưa Service lên foreground với 1 notification đơn giản
+    // createNotificationChannel: tạo kênh thông báo phát nhạc cho Android 8+.
+    private fun createNotificationChannel() {
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Music Playback",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+            }
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    // createPlayer: khởi tạo ExoPlayer với audio attribute cho media.
+    private fun createPlayer() {
+        player = ExoPlayer.Builder(this).build().apply {
+            val attrs = androidx.media3.common.AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setUsage(C.USAGE_MEDIA)
+                .build()
+            setAudioAttributes(attrs, true)
+        }
+    }
+
+    // attachPlayerListener: cập nhật notification và state khi player thay đổi.
+    private fun attachPlayerListener() {
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                notifier?.setPlayer(player)
+                if (isPlaying) {
+                    showForegroundNow("Đang phát nhạc")
+                } else {
+                    stopForeground(false)
+                }
+                publishPlaybackState()
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                    notifier?.setPlayer(null)
+                    hideNotification()
+                }
+                publishPlaybackState()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val song = playlist.getOrNull(player.currentMediaItemIndex) ?: return
+                updateLastPlayedUseCase(song.id, System.currentTimeMillis())
+                playlist = playlist.map {
+                    if (it.id == song.id) it.copy(lastPlayedAt = System.currentTimeMillis()) else it
+                }
+                publishPlaybackState()
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                publishPlaybackState()
+            }
+        })
+    }
+
+    // reshuffleKeepCurrent: tạo shuffle order mới nhưng giữ bài hiện tại.
+    private fun reshuffleKeepCurrent() {
+        val count = player.mediaItemCount
+        if (count <= 1) return
+        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(count, System.currentTimeMillis()))
+    }
+
+    // publishPlaybackState: đẩy trạng thái player hiện tại sang StateFlow.
+    private fun publishPlaybackState() {
+        _playbackState.value = PlaybackState(
+            currentSong = playlist.getOrNull(player.currentMediaItemIndex),
+            isPlaying = player.isPlaying,
+            positionMs = player.currentPosition.toInt().coerceAtLeast(0),
+            durationMs = player.duration.toInt().coerceAtLeast(0),
+            shuffleOn = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode,
+            hasPrevious = player.hasPreviousMediaItem(),
+            hasNext = player.hasNextMediaItem()
+        )
+    }
+
+    // showForegroundNow: đưa service lên foreground bằng notification gọn.
     private fun showForegroundNow(text: String) {
-        val n = NotificationCompat.Builder(this, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("Hòa đẹp trai siêu cấp vippro 9x ")
             .setContentText(text)
-            .setOngoing(true)   // kéo không tắt được, chỉ control bằng media button
-            .setSilent(true)    // không rung, không kêu
+            .setOngoing(true)
+            .setSilent(true)
             .build()
-        startForeground(NOTIFICATION_ID, n)
+        startForeground(NOTIFICATION_ID, notification)
     }
 
-    // hideNotification - bỏ foreground và huỷ notification
+    // hideNotification: xóa notification và bỏ foreground service.
+    @Suppress("DEPRECATION")
     private fun hideNotification() {
         stopForeground(Service.STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
-
-    // hasPrevious - UI kiểm tra có bài trước hay không (để enable/disable nút)
-    fun hasPrevious() = player.hasPreviousMediaItem()
-
-    // hasNext - UI kiểm tra có bài sau hay không (để enable/disable nút)
-    fun hasNext() = player.hasNextMediaItem()
 }

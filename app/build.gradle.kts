@@ -27,18 +27,19 @@ android {
         }
     }
 
+    // Toolchain: dùng Java 17 để khớp môi trường local hiện có.
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "11" }
-    kotlin { jvmToolchain(11) }
+    kotlinOptions { jvmTarget = "17" }
+    kotlin { jvmToolchain(17) }
 
     buildFeatures { viewBinding = true }
 }
 
 dependencies {
-    // AndroidX cơ bản (từ version catalog)
+    // AndroidX cơ bản: dependency chính cho app và lifecycle.
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
@@ -48,6 +49,7 @@ dependencies {
     implementation(libs.androidx.navigation.ui)
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.lifecycle.livedata)
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation(libs.androidx.recyclerview)
     implementation(libs.coroutines.android)
     implementation("androidx.core:core-splashscreen:1.2.0")
@@ -58,16 +60,12 @@ dependencies {
 
     implementation(libs.androidx.media.compat)
 
-    // Glide
+    // Glide: tải ảnh cover cho bài hát và nghệ sĩ.
     implementation("com.github.bumptech.glide:glide:4.16.0")
     kapt("com.github.bumptech.glide:compiler:4.16.0")
-    implementation("com.google.android.material:material:1.12.0")
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    implementation("androidx.core:core-splashscreen:1.0.1")
-    implementation("com.github.bumptech.glide:glide:4.16.0")
-    kapt("com.github.bumptech.glide:compiler:4.16.0") // optional, cho @GlideModule
 
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 }

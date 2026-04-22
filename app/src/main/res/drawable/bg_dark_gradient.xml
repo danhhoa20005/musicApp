@@ -7,9 +7,9 @@
         android:type="linear"
         android:angle="270"
         android:startColor="#141C19"
-    android:centerColor="#1A2A22"
-    android:endColor="#101714"
-    android:dither="true" />
+        android:centerColor="#1A2A22"
+        android:endColor="#101714"
+        android:dither="true" />
 
     <corners android:radius="0dp" />
 </shape>

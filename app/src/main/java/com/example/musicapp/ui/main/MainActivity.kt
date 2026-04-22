@@ -9,7 +9,6 @@ import android.os.IBinder
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -17,104 +16,114 @@ import androidx.core.view.updatePadding
 import androidx.navigation.fragment.NavHostFragment
 import com.example.musicapp.R
 import com.example.musicapp.databinding.ActivityMainBinding
+import com.example.musicapp.domain.player.PlayerController
 import com.example.musicapp.player.MusicService
-import com.example.musicapp.ui.viewmodel.NowPlayingViewModel
-import com.example.musicapp.ui.viewmodel.ServiceConnectionViewModel
+import com.example.musicapp.presentation.viewmodel.NowPlayingViewModel
+import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
+import com.example.musicapp.ui.common.appContainer
 
-// MainActivity - màn chính, chứa navHost và bottom sheet player
+// MainActivity: chứa navigation và điều khiển bind MusicService.
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-
-    var musicService: MusicService? = null
-        private set
 
     private val serviceVM: ServiceConnectionViewModel by viewModels()
     private val nowVM: NowPlayingViewModel by viewModels()
 
     private var isBound = false
-
     private lateinit var bottomSheetController: NowPlayingBottomSheetController
 
-    // serviceConnection - nhận callback khi bind/unbind MusicService
+    // serviceConnection: nhận callback khi service được bind hoặc unbind.
     private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binderFromSystem: IBinder?) {
-            val localBinder = binderFromSystem as MusicService.LocalBinder
-            musicService = localBinder.getService()
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val localBinder = binder as? MusicService.LocalBinder ?: return
+            val controller: PlayerController = localBinder.getService()
             isBound = true
-
-            serviceVM.set(musicService)
-            nowVM.attachService(musicService)
+            serviceVM.set(controller)
+            nowVM.attachController(controller)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            musicService = null
             isBound = false
             serviceVM.set(null)
-            nowVM.attachService(null)
+            nowVM.attachController(null)
         }
     }
 
-    // permissionLauncher - xin quyền truy cập nhạc và gửi thông báo
+    // permissionLauncher: xin quyền đọc nhạc và thông báo khi cần.
     private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ -> }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
 
-    // onCreate - khởi tạo giao diện, edge-to-edge, bind service, setup bottom sheet
+    // onCreate: dựng UI, xin quyền và bind service phát nhạc.
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
         super.onCreate(savedInstanceState)
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        // Bật edge-to-edge
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        bindDependencies()
 
-        // Chỉ áp insets cho navHost: chừa status bar, KHÔNG chừa navigation bar
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(binding.navHost) { view, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.updatePadding(
-                top = systemBars.top,   // chừa chỗ cho status bar
-                bottom = 0              // không cộng bottom → không bị đẩy lên vì nav bar
-            )
+            view.updatePadding(top = systemBars.top, bottom = 0)
             insets
         }
 
-        // Lấy NavController từ navHost
         (supportFragmentManager.findFragmentById(R.id.navHost) as NavHostFragment).navController
 
         requestRuntimePermissions()
+        bindPlayerService()
 
-        val intent = Intent(this, MusicService::class.java)
-        bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
-
-        bottomSheetController =
-            NowPlayingBottomSheetController(this, binding, nowVM, serviceVM)
+        bottomSheetController = NowPlayingBottomSheetController(
+            activity = this,
+            binding = binding,
+            nowVM = nowVM,
+            serviceVM = serviceVM
+        )
         bottomSheetController.init()
     }
 
-    // requestRuntimePermissions - gom và xin các quyền cần thiết
-    private fun requestRuntimePermissions() {
-        val needs = mutableListOf<String>()
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            needs += android.Manifest.permission.READ_MEDIA_AUDIO
-            needs += android.Manifest.permission.POST_NOTIFICATIONS
-        } else {
-            needs += android.Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (needs.isNotEmpty()) permissionLauncher.launch(needs.toTypedArray())
+    // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
+    private fun bindDependencies() {
+        nowVM.bindDependencies(appContainer().updateFavoriteUseCase)
     }
 
-    // expandNowPlaying - yêu cầu bottom sheet mở full player
+    // requestRuntimePermissions: gom quyền theo phiên bản Android.
+    private fun requestRuntimePermissions() {
+        val permissions = mutableListOf<String>()
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            permissions += android.Manifest.permission.READ_MEDIA_AUDIO
+            permissions += android.Manifest.permission.POST_NOTIFICATIONS
+        } else {
+            permissions += android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (permissions.isNotEmpty()) {
+            permissionLauncher.launch(permissions.toTypedArray())
+        }
+    }
+
+    // bindPlayerService: kết nối activity với MusicService.
+    private fun bindPlayerService() {
+        bindService(
+            Intent(this, MusicService::class.java),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
+    }
+
+    // expandNowPlaying: cho fragment yêu cầu mở full player.
     fun expandNowPlaying() {
         bottomSheetController.expand()
     }
 
-    // onDestroy - unbind service và dọn dẹp trước khi hủy activity
+    // onDestroy: tháo service và dọn state dùng chung.
     override fun onDestroy() {
-        if (isBound) unbindService(serviceConnection)
+        if (isBound) {
+            unbindService(serviceConnection)
+        }
         serviceVM.set(null)
-        nowVM.attachService(null)
+        nowVM.attachController(null)
         super.onDestroy()
     }
 }

@@ -5,34 +5,34 @@ import android.net.Uri
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.example.musicapp.R
-import com.example.musicapp.data.model.ArtistItem
 import com.example.musicapp.databinding.ItemArtistBinding
+import com.example.musicapp.domain.model.Artist
 import java.text.Normalizer
 import java.util.Locale
 
-class ArtistAdapter : RecyclerView.Adapter<ArtistAdapter.ArtistViewHolder>() {
+private val artistDiffCallback = ArtistDiffCallback()
 
-    private val items = mutableListOf<ArtistItem>()
+// ArtistAdapter: hiển thị danh sách nghệ sĩ bằng ListAdapter.
+class ArtistAdapter(
+    private val onItemClick: (Artist) -> Unit
+) : ListAdapter<Artist, ArtistAdapter.ArtistViewHolder>(artistDiffCallback) {
 
     private var defaultCoverUri: Uri? = null
     private var forceUseDefaultForAll = false
     private val coverMap = mutableMapOf<String, Uri>()
 
-    // callback click
-    private var onItemClick: ((ArtistItem) -> Unit)? = null
-
-    fun setOnItemClick(listener: (ArtistItem) -> Unit) {
-        onItemClick = listener
-    }
-
+    // ArtistViewHolder: giữ binding của item nghệ sĩ.
     inner class ArtistViewHolder(val binding: ItemArtistBinding) :
         RecyclerView.ViewHolder(binding.root)
 
+    // onCreateViewHolder: tạo view holder cho item nghệ sĩ.
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ArtistViewHolder {
         val binding = ItemArtistBinding.inflate(
             LayoutInflater.from(parent.context),
@@ -42,95 +42,108 @@ class ArtistAdapter : RecyclerView.Adapter<ArtistAdapter.ArtistViewHolder>() {
         return ArtistViewHolder(binding)
     }
 
-    override fun getItemCount(): Int = items.size
-
+    // onBindViewHolder: bind dữ liệu nghệ sĩ vào item view.
     override fun onBindViewHolder(holder: ArtistViewHolder, position: Int) {
-        val item = items[position]
-        val b = holder.binding
-        val ctx = b.root.context
+        val item = getItem(position)
+        val binding = holder.binding
+        val context = binding.root.context
 
-        b.tvName.text = item.name
-        b.tvSubtitle.text = "${item.count} bài"
+        binding.tvName.text = item.name
+        binding.tvSubtitle.text = "${item.count} bài"
 
-        val placeholder = ColorDrawable(ContextCompat.getColor(ctx, R.color.surface_card))
-        val radiusPx = ctx.resources.getDimensionPixelSize(R.dimen.card_radius_12dp)
-
-        val loadUri: Uri? = if (forceUseDefaultForAll) {
-            defaultCoverUri
-        } else {
-            val key = normalizeName(item.name)
-            coverMap[key] ?: item.cover ?: defaultCoverUri
+        val placeholder = ColorDrawable(
+            ContextCompat.getColor(context, R.color.surface_card)
+        )
+        val radiusPx = context.resources.getDimensionPixelSize(R.dimen.card_radius_12dp)
+        val loadUri = when {
+            forceUseDefaultForAll -> defaultCoverUri
+            else -> {
+                val key = normalizeName(item.name)
+                coverMap[key] ?: item.coverUrl?.let(Uri::parse) ?: defaultCoverUri
+            }
         }
 
-        Glide.with(b.imgCover)
-            .load(
-                loadUri ?: Uri.parse(
-                    "https://scontent.fhan5-11.fna.fbcdn.net/v/t39.30808-6/556039321_1421154148960264_6473840734220042421_n.jpg?_nc_cat=103&ccb=1-7&_nc_sid=6ee11a&_nc_eui2=AeFP1K7ihn4M8e2Qvn0cSPLpj6W4MSlqB9-PpbgxKWoH396wW-MjxLCwqWWTe1JLmPxfJUFspScu3G1UW-u5waMn&_nc_ohc=VVJ2p4Cee8UQ7kNvwE3rFlX&_nc_oc=Adls4ZfDUVNwWrEecfZWLfMtxLtHXmIAlGG-pu7zIhffj9SWvXbnHawhRhcqzlR6PuQ&_nc_zt=23&_nc_ht=scontent.fhan5-11.fna&_nc_gid=hNqXjLNa75Ip8UkoMfsWzA&oh=00_AfhJQub9zLsM3mKvFaVaWc2VRbn7omCVfOVyuVDh3HPdDg&oe=69174057"
-                )
-            )
+        Glide.with(binding.imgCover)
+            .load(loadUri)
             .placeholder(placeholder)
             .error(placeholder)
             .fallback(placeholder)
             .transform(CenterCrop(), RoundedCorners(radiusPx))
-            .into(b.imgCover)
+            .into(binding.imgCover)
 
-        // click artist
-        b.root.setOnClickListener {
-            onItemClick?.invoke(item)
-        }
+        binding.root.setOnClickListener { onItemClick(item) }
     }
 
+    // onViewRecycled: dọn request ảnh khi item bị tái sử dụng.
     override fun onViewRecycled(holder: ArtistViewHolder) {
         Glide.with(holder.binding.imgCover).clear(holder.binding.imgCover)
         super.onViewRecycled(holder)
     }
 
-    // --- API dữ liệu ---
-    fun submitList(newItems: List<ArtistItem>) {
-        items.clear()
-        items.addAll(newItems)
-        notifyDataSetChanged()
+    // submitArtists: nạp danh sách mới đã gắn cover nếu cần.
+    fun submitArtists(items: List<Artist>, overwrite: Boolean = false) {
+        submitList(applyCoversToItems(items, overwrite))
     }
 
-    fun submitListAndApplyCovers(newItems: List<ArtistItem>, overwrite: Boolean = false) {
-        submitList(newItems)
-        applyCoversToItems(overwrite)
-    }
-
+    // setDefaultCoverUrl: đặt ảnh fallback mặc định.
     fun setDefaultCoverUrl(url: String?) {
         defaultCoverUri = url?.let(Uri::parse)
-        notifyDataSetChanged()
+        submitList(applyCoversToItems(currentList))
     }
 
+    // setForceUseDefaultForAll: ép toàn bộ item dùng ảnh mặc định.
     fun setForceUseDefaultForAll(enable: Boolean) {
         forceUseDefaultForAll = enable
-        notifyDataSetChanged()
+        submitList(applyCoversToItems(currentList))
     }
 
+    // setCoverMap: cập nhật map ảnh theo tên nghệ sĩ.
     fun setCoverMap(map: Map<String, String?>) {
         coverMap.clear()
         map.forEach { (name, url) ->
-            if (!url.isNullOrBlank()) coverMap[normalizeName(name)] = Uri.parse(url)
-        }
-        notifyDataSetChanged()
-    }
-
-    fun applyCoversToItems(overwrite: Boolean = false) {
-        for (i in items.indices) {
-            val it = items[i]
-            val key = normalizeName(it.name)
-            val uri = coverMap[key] ?: continue
-            if (overwrite || it.cover == null) {
-                items[i] = it.copy(cover = uri)
+            if (!url.isNullOrBlank()) {
+                coverMap[normalizeName(name)] = Uri.parse(url)
             }
         }
-        notifyDataSetChanged()
+        submitList(applyCoversToItems(currentList))
     }
 
+    // applyCoversToItems: hợp nhất cover từ map với danh sách hiện tại.
+    private fun applyCoversToItems(items: List<Artist>, overwrite: Boolean = false): List<Artist> {
+        return items.map { item ->
+            when {
+                forceUseDefaultForAll -> item.copy(coverUrl = defaultCoverUri?.toString())
+                else -> {
+                    val mappedCover = coverMap[normalizeName(item.name)] ?: defaultCoverUri
+                    if ((overwrite || item.coverUrl == null) && mappedCover != null) {
+                        item.copy(coverUrl = mappedCover.toString())
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
+    // normalizeName: chuẩn hóa tên nghệ sĩ để map ổn định.
     private fun normalizeName(name: String?): String {
         if (name.isNullOrBlank()) return ""
         val lowered = name.trim().lowercase(Locale.ROOT)
         val nfd = Normalizer.normalize(lowered, Normalizer.Form.NFD)
         return nfd.replace("\\p{M}+".toRegex(), "").replace("\\s+".toRegex(), " ")
+    }
+}
+
+// ArtistDiffCallback: so sánh item nghệ sĩ cho ListAdapter.
+class ArtistDiffCallback : DiffUtil.ItemCallback<Artist>() {
+
+    // areItemsTheSame: kiểm tra hai nghệ sĩ có cùng tên hay không.
+    override fun areItemsTheSame(oldItem: Artist, newItem: Artist): Boolean {
+        return oldItem.name == newItem.name
+    }
+
+    // areContentsTheSame: kiểm tra nội dung item có thay đổi không.
+    override fun areContentsTheSame(oldItem: Artist, newItem: Artist): Boolean {
+        return oldItem == newItem
     }
 }

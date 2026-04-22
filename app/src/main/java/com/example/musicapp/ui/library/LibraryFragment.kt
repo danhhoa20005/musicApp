@@ -8,39 +8,33 @@ import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
-import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.example.musicapp.R
-import com.example.musicapp.data.artist.ArtistCovers
-import com.example.musicapp.data.song.SongFilter
 import com.example.musicapp.databinding.FragmentLibraryBinding
+import com.example.musicapp.domain.model.SongFilter
+import com.example.musicapp.presentation.viewmodel.LibraryViewModel
 import com.example.musicapp.ui.artist.ArtistAdapter
-import com.example.musicapp.ui.player.PlayerFragment
+import com.example.musicapp.ui.common.appContainer
 import com.example.musicapp.ui.song.SongListFragment
-import com.example.musicapp.ui.util.CoverResolver
-import com.example.musicapp.ui.viewmodel.LibraryViewModel
-import com.example.musicapp.ui.viewmodel.NowPlayingViewModel
-import com.example.musicapp.ui.viewmodel.ServiceConnectionViewModel
-import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayoutMediator
+import kotlinx.coroutines.launch
 
-// LibraryFragment: màn thư viện chính, gồm tabs bài hát + hàng artist ngang + pull-to-refresh
+// LibraryFragment: màn thư viện chính gồm tab bài hát và danh sách nghệ sĩ.
 class LibraryFragment : Fragment() {
 
     private var _binding: FragmentLibraryBinding? = null
     private val binding get() = _binding!!
 
-    private val serviceVM: ServiceConnectionViewModel by activityViewModels()
-    private val nowVM: NowPlayingViewModel by activityViewModels()
     private val libraryVM: LibraryViewModel by activityViewModels()
 
     private lateinit var pagerAdapter: LibraryPagerAdapter
     private lateinit var artistAdapter: ArtistAdapter
 
-    // pages: cấu hình 3 tab (All / Favorites / Recent) cho ViewPager
     private val pages by lazy {
         listOf(
             LibraryPage(R.string.tab_all_songs, SongFilter.ALL),
@@ -49,7 +43,7 @@ class LibraryFragment : Fragment() {
         )
     }
 
-    // onCreateView: inflate layout và trả về root view
+    // onCreateView: inflate layout thư viện.
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -59,86 +53,92 @@ class LibraryFragment : Fragment() {
         return binding.root
     }
 
-    // onViewCreated: khởi tạo UI (ViewPager, tabs, hàng artist, swipe refresh) và gắn observer
+    // onViewCreated: setup ViewPager, artist row, refresh và collectors.
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        bindDependencies()
+        setupViewPager()
+        setupArtistRow()
+        setupSwipeRefresh()
+        collectArtists()
+        binding.swipeRefresh.isRefreshing = true
+        libraryVM.refresh()
+    }
 
-        // ViewPager + TabLayout: gắn adapter và tiêu đề từng tab
+    // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
+    private fun bindDependencies() {
+        val appContainer = requireContext().appContainer()
+        libraryVM.bindDependencies(
+            refreshLibraryUseCase = appContainer.refreshLibraryUseCase,
+            getArtistsUseCase = appContainer.getArtistsUseCase
+        )
+    }
+
+    // setupViewPager: gắn tab và fragment cho từng bộ lọc.
+    private fun setupViewPager() {
         pagerAdapter = LibraryPagerAdapter(this, pages)
         binding.viewPager.adapter = pagerAdapter
         binding.viewPager.isUserInputEnabled = true
         binding.viewPager.offscreenPageLimit = pages.size
-        TabLayoutMediator(binding.tabLayout, binding.viewPager) { tab, pos ->
-            tab.text = getString(pages[pos].titleRes)
+
+        TabLayoutMediator(binding.tabLayout, binding.viewPager) { tab, position ->
+            tab.text = getString(pages[position].titleRes)
         }.attach()
-
-        // Hàng artist ngang
-        setupArtistRow()
-
-        // Observer danh sách artist từ ViewModel, cập nhật adapter + ẩn/hiện section
-        libraryVM.artists.observe(viewLifecycleOwner) { artists ->
-            artistAdapter.submitListAndApplyCovers(artists)
-            binding.authorSection.isVisible = artists.isNotEmpty()
-            binding.swipeRefresh.isRefreshing = false
-        }
-
-        // Load dữ liệu lần đầu (songs + artists)
-        binding.swipeRefresh.isRefreshing = true
-        libraryVM.load(SongFilter.ALL)
-
-        // Chỉnh khoảng kéo để trigger refresh (kéo xa hơn chút mới refresh)
-        val density = resources.displayMetrics.density
-        val distanceDp = 200f
-        val distancePx = (distanceDp * density).toInt()
-        binding.swipeRefresh.setDistanceToTriggerSync(distancePx)
-
-        // Listener kéo để refresh: reload lại dữ liệu Library + list trong các tab
-        binding.swipeRefresh.setOnRefreshListener {
-            binding.swipeRefresh.isRefreshing = true
-            libraryVM.load(SongFilter.ALL)
-
-            childFragmentManager.fragments.forEach { f ->
-                if (f is SongListFragment) {
-                    f.refreshSongs()
-                }
-            }
-        }
-
-        // Gắn service phát nhạc cho NowPlayingViewModel (không xử lý UI bottom sheet tại đây)
-        serviceVM.service.observe(viewLifecycleOwner) { srv ->
-            nowVM.attachService(srv)
-        }
     }
 
-    // setupArtistRow: cấu hình RecyclerView hàng ngang hiển thị danh sách artist + xử lý click
+    // setupArtistRow: dựng RecyclerView ngang cho danh sách nghệ sĩ.
     private fun setupArtistRow() {
-        artistAdapter = ArtistAdapter()
+        val appContainer = requireContext().appContainer()
+        artistAdapter = ArtistAdapter { artist ->
+            findNavController().navigate(
+                R.id.action_libraryFragment_to_artistFragment,
+                bundleOf(
+                    "artistName" to artist.name,
+                    "artistCoverUrl" to (artist.coverUrl ?: "")
+                )
+            )
+        }
+
         binding.rcTacGia.apply {
-            layoutManager =
-                LinearLayoutManager(requireContext(), RecyclerView.HORIZONTAL, false)
+            layoutManager = LinearLayoutManager(requireContext(), RecyclerView.HORIZONTAL, false)
             adapter = artistAdapter
             setHasFixedSize(true)
             itemAnimator = null
         }
 
-        // set map cover cho artist + cover mặc định
-        artistAdapter.setCoverMap(ArtistCovers.covers)
-        artistAdapter.setDefaultCoverUrl(ArtistCovers.defaultCover)
+        artistAdapter.setCoverMap(appContainer.artistCoverProvider.getAllCovers())
+        artistAdapter.setDefaultCoverUrl(appContainer.artistCoverProvider.getDefaultCoverUrl())
+    }
 
-        // xử lý click artist: điều hướng sang ArtistFragment, truyền tên + cover
-        artistAdapter.setOnItemClick { artist ->
-            val args = bundleOf(
-                "artistName" to artist.name,
-                "artistCoverUrl" to (artist.cover?.toString() ?: "")
-            )
-            findNavController().navigate(
-                R.id.action_libraryFragment_to_artistFragment,
-                args
-            )
+    // setupSwipeRefresh: nạp lại thư viện khi người dùng kéo làm mới.
+    private fun setupSwipeRefresh() {
+        val density = resources.displayMetrics.density
+        binding.swipeRefresh.setDistanceToTriggerSync((200f * density).toInt())
+        binding.swipeRefresh.setOnRefreshListener {
+            binding.swipeRefresh.isRefreshing = true
+            libraryVM.refresh()
+            childFragmentManager.fragments.forEach { fragment ->
+                if (fragment is SongListFragment) {
+                    fragment.refreshSongs()
+                }
+            }
         }
     }
 
-    // onDestroyView: giải phóng binding khi view bị destroy để tránh leak
+    // collectArtists: lắng nghe flow nghệ sĩ và cập nhật UI.
+    private fun collectArtists() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                libraryVM.artists.collect { artists ->
+                    artistAdapter.submitArtists(artists)
+                    binding.authorSection.isVisible = artists.isNotEmpty()
+                    binding.swipeRefresh.isRefreshing = false
+                }
+            }
+        }
+    }
+
+    // onDestroyView: giải phóng binding để tránh leak.
     override fun onDestroyView() {
         _binding = null
         super.onDestroyView()

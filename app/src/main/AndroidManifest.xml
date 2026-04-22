@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.example.musicapp">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Quyền đọc file nhạc -->
     <!-- Android 13+ (API 33+): READ_MEDIA_AUDIO -->
@@ -26,22 +25,33 @@
         android:label="ProMusic"
         android:theme="@style/Theme.MusicApp">
 
-        <!-- MainActivity là LAUNCHER, áp theme Splash để dùng SplashScreen API -->
+        <!-- SplashActivity là màn đầu tiên khi app khởi động -->
         <activity
-            android:name=".ui.main.MainActivity"
+            android:name=".ui.splash.SplashActivity"
             android:exported="true"
-            android:theme="@style/Theme.MusicApp.Splash">
+            android:theme="@style/Theme.MusicApp">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
+        <!-- MainActivity chứa navigation và player -->
+        <activity
+            android:name=".ui.main.MainActivity"
+            android:exported="false" />
+
         <!-- Service phát nhạc (Android 14+ cần type mediaPlayback như dưới) -->
         <service
             android:name=".player.MusicService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Content Provider quản lý metadata bài hát yêu thích và nghe gần đây -->
+        <provider
+            android:name=".data.provider.SongMetaContentProvider"
+            android:authorities="com.example.musicapp.songmeta.provider"
+            android:exported="false" />
 
         <!-- Media buttons (tai nghe/lockscreen) -->
         <receiver

@@ -11,31 +11,43 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
-import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.musicapp.R
-import com.example.musicapp.data.song.SongFilter
 import com.example.musicapp.databinding.RecyclerSongsBinding
+import com.example.musicapp.domain.model.SongFilter
 import com.example.musicapp.player.MusicService
-import com.example.musicapp.ui.song.SongAdapter
-import com.example.musicapp.ui.main.MainActivity
-import com.example.musicapp.ui.viewmodel.LibraryViewModel
+import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
+import com.example.musicapp.presentation.viewmodel.SongListViewModel
+import com.example.musicapp.ui.common.appContainer
 import com.google.android.material.bottomsheet.BottomSheetBehavior
+import kotlinx.coroutines.launch
 
-class SongListFragment : Fragment() {
+private const val ARG_FILTER = "filter"
 
-    companion object {
-        private const val ARG_FILTER = "filter"
-        fun newInstance(filter: SongFilter) = SongListFragment().apply {
-            arguments = bundleOf(ARG_FILTER to filter.name)
+// createSongListFragment: tạo fragment theo bộ lọc cần hiển thị.
+fun createSongListFragment(filter: SongFilter): SongListFragment {
+    return SongListFragment().apply {
+        arguments = Bundle().apply {
+            putString(ARG_FILTER, filter.name)
         }
     }
+}
+
+// SongListFragment: hiển thị danh sách bài hát cho từng tab.
+class SongListFragment : Fragment() {
 
     private var _binding: RecyclerSongsBinding? = null
     private val binding get() = _binding!!
+
+    private val serviceVM: ServiceConnectionViewModel by activityViewModels()
+    private val viewModel: SongListViewModel by viewModels()
     private lateinit var adapter: SongAdapter
 
     private val filter: SongFilter by lazy {
@@ -43,9 +55,7 @@ class SongListFragment : Fragment() {
         runCatching { SongFilter.valueOf(name) }.getOrDefault(SongFilter.ALL)
     }
 
-    // ViewModel riêng cho từng tab
-    private val libraryViewModel: LibraryViewModel by viewModels()
-
+    // onCreateView: inflate layout danh sách bài hát.
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -55,92 +65,123 @@ class SongListFragment : Fragment() {
         return binding.root
     }
 
+    // onViewCreated: setup adapter, filter và collector dữ liệu.
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        bindDependencies()
+        setupRecyclerView()
+        viewModel.setFilter(filter)
 
-        adapter = SongAdapter { _, position ->
-            startMusicServiceIfNeeded()
-            val activity = requireActivity() as MainActivity
-            val service = activity.musicService
-            val list = adapter.currentList
-
-            if (service == null) {
-                Toast.makeText(
-                    requireContext(),
-                    R.string.service_not_ready,
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@SongAdapter
-            }
-
-            service.setPlaylist(list, position, true)
-
-            val sheet = activity.findViewById<View>(R.id.nowPlayingSheet)
-            val behavior = BottomSheetBehavior.from(sheet)
-            sheet.visibility = View.VISIBLE
-            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        if (!hasReadPermission()) {
+            Toast.makeText(requireContext(), R.string.permission_audio_needed, Toast.LENGTH_SHORT)
+                .show()
+            showEmptyState(R.string.permission_audio_needed)
+            return
         }
+
+        collectSongs()
+    }
+
+    // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
+    private fun bindDependencies() {
+        val appContainer = requireContext().appContainer()
+        viewModel.bindDependencies(
+            refreshLibraryUseCase = appContainer.refreshLibraryUseCase,
+            getSongsUseCase = appContainer.getSongsUseCase
+        )
+    }
+
+    // refreshSongs: cho fragment cha gọi khi cần đọc lại thư viện.
+    fun refreshSongs() {
+        if (hasReadPermission()) {
+            viewModel.refresh()
+        }
+    }
+
+    // setupRecyclerView: dựng RecyclerView với SongAdapter.
+    private fun setupRecyclerView() {
+        val appContainer = requireContext().appContainer()
+        adapter = SongAdapter(
+            artworkResolver = appContainer.artworkResolver,
+            defaultCoverUrl = appContainer.artistCoverProvider.getDefaultCoverUrl(),
+            onClick = { _, position -> playSongAt(position) }
+        )
 
         binding.recycler.apply {
             layoutManager = LinearLayoutManager(requireContext())
             adapter = this@SongListFragment.adapter
         }
+    }
 
-        libraryViewModel.songs.observe(viewLifecycleOwner) { songs ->
-            adapter.submitList(songs)
-            binding.textEmpty.isVisible = songs.isEmpty()
-        }
+    // playSongAt: phát bài hát tại vị trí đang chọn và mở player.
+    private fun playSongAt(position: Int) {
+        startMusicServiceIfNeeded()
+        val service = serviceVM.controller.value
+        val songs = adapter.currentList
 
-        if (!hasReadPermission()) {
-            Toast.makeText(
-                requireContext(),
-                R.string.permission_audio_needed,
-                Toast.LENGTH_SHORT
-            ).show()
-            showEmptyState(R.string.permission_audio_needed)
-            libraryViewModel.clear()
+        if (service == null) {
+            Toast.makeText(requireContext(), R.string.service_not_ready, Toast.LENGTH_SHORT).show()
             return
         }
 
-        // load lần đầu
-        libraryViewModel.load(filter)
+        service.setPlaylist(songs, position, true)
+        expandNowPlayingSheet()
     }
 
-    // 👉 HÀM NÀY ĐỂ LibraryFragment GỌI KHI KÉO REFRESH
-    fun refreshSongs() {
-        if (!hasReadPermission()) return
-        libraryViewModel.load(filter)
+    // expandNowPlayingSheet: hiển thị full player sau khi chọn bài.
+    private fun expandNowPlayingSheet() {
+        val sheet = requireActivity().findViewById<View>(R.id.nowPlayingSheet)
+        val behavior = BottomSheetBehavior.from(sheet)
+        sheet.visibility = View.VISIBLE
+        behavior.state = BottomSheetBehavior.STATE_EXPANDED
     }
 
-    private fun showEmptyState(@StringRes msg: Int) {
+    // collectSongs: lắng nghe flow bài hát và cập nhật giao diện.
+    private fun collectSongs() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.songs.collect { songs ->
+                    adapter.submitList(songs)
+                    binding.textEmpty.isVisible = songs.isEmpty()
+                }
+            }
+        }
+    }
+
+    // showEmptyState: hiển thị trạng thái rỗng với thông báo ngắn.
+    private fun showEmptyState(@StringRes messageRes: Int) {
         adapter.submitList(emptyList())
-        binding.textEmpty.setText(msg)
+        binding.textEmpty.setText(messageRes)
         binding.textEmpty.isVisible = true
     }
 
+    // hasReadPermission: kiểm tra quyền đọc thư viện nhạc.
     private fun hasReadPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= 33)
+        return if (Build.VERSION.SDK_INT >= 33) {
             ContextCompat.checkSelfPermission(
                 requireContext(),
                 Manifest.permission.READ_MEDIA_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
-        else
+        } else {
             ContextCompat.checkSelfPermission(
                 requireContext(),
                 Manifest.permission.READ_EXTERNAL_STORAGE
             ) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
+    // startMusicServiceIfNeeded: đảm bảo MusicService đã được khởi chạy.
     private fun startMusicServiceIfNeeded() {
-        val ctx = requireContext().applicationContext
-        val intent = Intent(ctx, MusicService::class.java)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            ContextCompat.startForegroundService(ctx, intent)
-        else
-            ctx.startService(intent)
+        val context = requireContext().applicationContext
+        val intent = Intent(context, MusicService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(context, intent)
+        } else {
+            context.startService(intent)
+        }
     }
 
+    // onDestroyView: giải phóng binding của fragment.
     override fun onDestroyView() {
         _binding = null
         super.onDestroyView()
