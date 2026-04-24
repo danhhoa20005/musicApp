@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.di
 
 import android.content.Context
@@ -7,9 +8,6 @@ import com.example.musicapp.data.local.MediaStoreSongDataSource
 import com.example.musicapp.data.local.SongPreferencesDataSource
 import com.example.musicapp.data.repository.MusicRepositoryImpl
 import com.example.musicapp.domain.repository.MusicRepository
-import com.example.musicapp.domain.usecase.GetArtistsUseCase
-import com.example.musicapp.domain.usecase.GetSongsByArtistUseCase
-import com.example.musicapp.domain.usecase.GetSongsUseCase
 import com.example.musicapp.domain.usecase.RefreshLibraryUseCase
 import com.example.musicapp.domain.usecase.UpdateFavoriteUseCase
 import com.example.musicapp.domain.usecase.UpdateLastPlayedUseCase
@@ -59,9 +57,6 @@ class AppContainer(context: Context) {
     )
 
     val refreshLibraryUseCase = RefreshLibraryUseCase(musicRepository)
-    val getSongsUseCase = GetSongsUseCase(musicRepository)
-    val getArtistsUseCase = GetArtistsUseCase(musicRepository)
-    val getSongsByArtistUseCase = GetSongsByArtistUseCase(musicRepository)
     val updateFavoriteUseCase = UpdateFavoriteUseCase(musicRepository)
     val updateLastPlayedUseCase = UpdateLastPlayedUseCase(musicRepository)
 }

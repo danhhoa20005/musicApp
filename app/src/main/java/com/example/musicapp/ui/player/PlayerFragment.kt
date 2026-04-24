@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.player
 
 import android.os.Bundle
@@ -17,9 +18,9 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.example.musicapp.R
 import com.example.musicapp.databinding.FragmentPlayerBinding
+import com.example.musicapp.di.appContainerInstance
 import com.example.musicapp.presentation.viewmodel.NowPlayingViewModel
 import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
-import com.example.musicapp.ui.common.appContainer
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -105,7 +106,7 @@ class PlayerFragment : Fragment() {
 
     // collectPlayerState: lắng nghe toàn bộ state để cập nhật UI.
     private fun collectPlayerState() {
-        val appContainer = requireContext().appContainer()
+        val appContainer = appContainerInstance(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {

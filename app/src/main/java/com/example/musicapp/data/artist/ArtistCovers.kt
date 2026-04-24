@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.data.artist
 
 // ArtistCoverProvider: hợp đồng cung cấp ảnh cover cho nghệ sĩ.

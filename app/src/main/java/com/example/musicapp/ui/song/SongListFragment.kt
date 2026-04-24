@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.song
 
 import android.Manifest
@@ -21,11 +22,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.musicapp.R
 import com.example.musicapp.databinding.RecyclerSongsBinding
+import com.example.musicapp.di.appContainerInstance
 import com.example.musicapp.domain.model.SongFilter
 import com.example.musicapp.player.MusicService
 import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
 import com.example.musicapp.presentation.viewmodel.SongListViewModel
-import com.example.musicapp.ui.common.appContainer
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import kotlinx.coroutines.launch
 
@@ -84,10 +85,10 @@ class SongListFragment : Fragment() {
 
     // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
     private fun bindDependencies() {
-        val appContainer = requireContext().appContainer()
+        val appContainer = appContainerInstance(requireContext())
         viewModel.bindDependencies(
             refreshLibraryUseCase = appContainer.refreshLibraryUseCase,
-            getSongsUseCase = appContainer.getSongsUseCase
+            musicRepository = appContainer.musicRepository
         )
     }
 
@@ -100,7 +101,7 @@ class SongListFragment : Fragment() {
 
     // setupRecyclerView: dựng RecyclerView với SongAdapter.
     private fun setupRecyclerView() {
-        val appContainer = requireContext().appContainer()
+        val appContainer = appContainerInstance(requireContext())
         adapter = SongAdapter(
             artworkResolver = appContainer.artworkResolver,
             defaultCoverUrl = appContainer.artistCoverProvider.getDefaultCoverUrl(),

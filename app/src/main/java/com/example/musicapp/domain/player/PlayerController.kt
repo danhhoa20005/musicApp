@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.domain.player
 
 import com.example.musicapp.domain.model.Song

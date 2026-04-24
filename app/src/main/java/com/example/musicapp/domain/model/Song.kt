@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.domain.model
 
 // Song: model nghiệp vụ đại diện cho một bài hát thuần Kotlin.

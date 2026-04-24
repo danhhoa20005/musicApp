@@ -1,9 +1,8 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.artist
 
 import android.os.Bundle
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
@@ -19,16 +18,15 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.example.musicapp.R
 import com.example.musicapp.databinding.FragmentArtistSongsBinding
+import com.example.musicapp.di.appContainerInstance
 import com.example.musicapp.domain.model.Song
 import com.example.musicapp.presentation.viewmodel.ArtistSongsViewModel
 import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
-import com.example.musicapp.ui.common.appContainer
 import com.example.musicapp.ui.main.MainActivity
 import com.example.musicapp.ui.song.SongAdapter
 import kotlinx.coroutines.launch
 
 // ArtistFragment: hiển thị bài hát của một nghệ sĩ.
-@Suppress("DEPRECATION")
 class ArtistFragment : Fragment() {
 
     private var _binding: FragmentArtistSongsBinding? = null
@@ -45,7 +43,6 @@ class ArtistFragment : Fragment() {
     // onCreate: đọc tham số điều hướng và chuẩn bị state ban đầu.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setHasOptionsMenu(true)
         artistName = arguments?.getString("artistName").orEmpty()
         artistCoverUrl = arguments?.getString("artistCoverUrl")?.takeIf { it.isNotBlank() }
         viewModel.setArtistName(artistName)
@@ -73,7 +70,7 @@ class ArtistFragment : Fragment() {
 
     // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
     private fun bindDependencies() {
-        viewModel.bindDependencies(requireContext().appContainer().getSongsByArtistUseCase)
+        viewModel.bindDependencies(appContainerInstance(requireContext()).musicRepository)
     }
 
     // setupHeader: hiển thị tên và ảnh nghệ sĩ.
@@ -94,7 +91,7 @@ class ArtistFragment : Fragment() {
 
     // setupRecyclerView: dựng danh sách bài hát của nghệ sĩ.
     private fun setupRecyclerView() {
-        val appContainer = requireContext().appContainer()
+        val appContainer = appContainerInstance(requireContext())
         songAdapter = SongAdapter(
             artworkResolver = appContainer.artworkResolver,
             defaultCoverUrl = appContainer.artistCoverProvider.getDefaultCoverUrl(),
@@ -144,13 +141,6 @@ class ArtistFragment : Fragment() {
                 }
             }
         )
-    }
-
-    // onCreateOptionsMenu: inflate menu tiêu đề cũ để giữ UI hiện tại.
-    @Deprecated("Giữ API menu cũ để không thay đổi UI hiện tại.")
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        inflater.inflate(R.menu.menu_main, menu)
-        super.onCreateOptionsMenu(menu, inflater)
     }
 
     // onDestroyView: giải phóng binding của fragment.

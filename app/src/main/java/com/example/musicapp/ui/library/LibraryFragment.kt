@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.library
 
 import android.os.Bundle
@@ -17,9 +18,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.musicapp.R
 import com.example.musicapp.databinding.FragmentLibraryBinding
 import com.example.musicapp.domain.model.SongFilter
+import com.example.musicapp.di.appContainerInstance
 import com.example.musicapp.presentation.viewmodel.LibraryViewModel
 import com.example.musicapp.ui.artist.ArtistAdapter
-import com.example.musicapp.ui.common.appContainer
 import com.example.musicapp.ui.song.SongListFragment
 import com.google.android.material.tabs.TabLayoutMediator
 import kotlinx.coroutines.launch
@@ -37,9 +38,9 @@ class LibraryFragment : Fragment() {
 
     private val pages by lazy {
         listOf(
-            LibraryPage(R.string.tab_all_songs, SongFilter.ALL),
-            LibraryPage(R.string.tab_favorites, SongFilter.FAVORITE),
-            LibraryPage(R.string.tab_recent, SongFilter.RECENT)
+            R.string.tab_all_songs to SongFilter.ALL,
+            R.string.tab_favorites to SongFilter.FAVORITE,
+            R.string.tab_recent to SongFilter.RECENT
         )
     }
 
@@ -67,10 +68,10 @@ class LibraryFragment : Fragment() {
 
     // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
     private fun bindDependencies() {
-        val appContainer = requireContext().appContainer()
+        val appContainer = appContainerInstance(requireContext())
         libraryVM.bindDependencies(
             refreshLibraryUseCase = appContainer.refreshLibraryUseCase,
-            getArtistsUseCase = appContainer.getArtistsUseCase
+            musicRepository = appContainer.musicRepository
         )
     }
 
@@ -82,13 +83,13 @@ class LibraryFragment : Fragment() {
         binding.viewPager.offscreenPageLimit = pages.size
 
         TabLayoutMediator(binding.tabLayout, binding.viewPager) { tab, position ->
-            tab.text = getString(pages[position].titleRes)
+            tab.text = getString(pages[position].first)
         }.attach()
     }
 
     // setupArtistRow: dựng RecyclerView ngang cho danh sách nghệ sĩ.
     private fun setupArtistRow() {
-        val appContainer = requireContext().appContainer()
+        val appContainer = appContainerInstance(requireContext())
         artistAdapter = ArtistAdapter { artist ->
             findNavController().navigate(
                 R.id.action_libraryFragment_to_artistFragment,

@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.artist
 
 import android.graphics.drawable.ColorDrawable

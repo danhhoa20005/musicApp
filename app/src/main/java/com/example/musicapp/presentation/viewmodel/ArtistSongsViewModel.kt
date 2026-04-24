@@ -1,9 +1,10 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.musicapp.domain.model.Song
-import com.example.musicapp.domain.usecase.GetSongsByArtistUseCase
+import com.example.musicapp.domain.repository.MusicRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,19 +17,19 @@ import kotlinx.coroutines.flow.stateIn
 class ArtistSongsViewModel : ViewModel() {
 
     private val artistName = MutableStateFlow("")
-    private val songsByArtistUseCase = MutableStateFlow<GetSongsByArtistUseCase?>(null)
+    private val repositorySource = MutableStateFlow<MusicRepository?>(null)
 
-    val songs: StateFlow<List<Song>> = songsByArtistUseCase
-        .flatMapLatest { useCase ->
-            if (useCase == null) MutableStateFlow(emptyList())
-            else artistName.flatMapLatest(useCase::invoke)
+    val songs: StateFlow<List<Song>> = repositorySource
+        .flatMapLatest { repository ->
+            if (repository == null) MutableStateFlow(emptyList())
+            else artistName.flatMapLatest(repository::observeSongsByArtist)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // bindDependencies: nhận dependency thủ công từ UI một lần.
-    fun bindDependencies(getSongsByArtistUseCase: GetSongsByArtistUseCase) {
-        if (songsByArtistUseCase.value == null) {
-            songsByArtistUseCase.value = getSongsByArtistUseCase
+    fun bindDependencies(musicRepository: MusicRepository) {
+        if (repositorySource.value == null) {
+            repositorySource.value = musicRepository
         }
     }
 

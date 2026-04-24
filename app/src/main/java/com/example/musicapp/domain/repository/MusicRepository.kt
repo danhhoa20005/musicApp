@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.domain.repository
 
 import com.example.musicapp.domain.model.Artist
@@ -10,6 +11,9 @@ interface MusicRepository {
 
     // observeSongs: trả về luồng bài hát theo filter.
     fun observeSongs(filter: SongFilter): Flow<List<Song>>
+
+    // observeSongsByArtist: trả về luồng bài hát của một nghệ sĩ cụ thể.
+    fun observeSongsByArtist(artistName: String): Flow<List<Song>>
 
     // observeArtists: trả về luồng nghệ sĩ đã tổng hợp.
     fun observeArtists(): Flow<List<Artist>>

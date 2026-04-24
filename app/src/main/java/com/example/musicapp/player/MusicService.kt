@@ -1,11 +1,17 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.player
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.C
@@ -48,15 +54,26 @@ class MusicService : Service(), PlayerController {
     private var session: MediaSession? = null
     private var notifier: PlayerNotificationManager? = null
     private var playlist: List<Song> = emptyList()
+    private var noisyReceiverRegistered = false
 
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+    // noisyAudioReceiver: tam dung nhac khi tai nghe bi rut hoac audio route bi mat.
+    private val noisyAudioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && player.isPlaying) {
+                pause()
+            }
+        }
+    }
 
     // onCreate: khởi tạo channel, player, session và notifier.
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         createPlayer()
+        registerNoisyAudioReceiver()
         session = MediaSession.Builder(this, player).build()
         notifier = playbackNotificationProvider.create(
             context = this,
@@ -77,6 +94,7 @@ class MusicService : Service(), PlayerController {
 
     // onDestroy: giải phóng tài nguyên player và notification.
     override fun onDestroy() {
+        unregisterNoisyAudioReceiver()
         hideNotification()
         notifier?.setPlayer(null)
         session?.release()
@@ -170,10 +188,9 @@ class MusicService : Service(), PlayerController {
     }
 
     // stopAllAndQuit: dừng hẳn player và tự tắt service.
-    @Suppress("DEPRECATION")
     fun stopAllAndQuit() {
         runCatching { player.stop() }
-        stopForeground(true)
+        stopForegroundCompat(removeNotification = true)
         stopSelf()
         publishPlaybackState()
     }
@@ -204,6 +221,26 @@ class MusicService : Service(), PlayerController {
                 .build()
             setAudioAttributes(attrs, true)
         }
+    }
+
+    // registerNoisyAudioReceiver: lang nghe su kien am thanh sap phat ra loa ngoai.
+    private fun registerNoisyAudioReceiver() {
+        if (noisyReceiverRegistered) return
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(noisyAudioReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(noisyAudioReceiver, filter)
+        }
+        noisyReceiverRegistered = true
+    }
+
+    // unregisterNoisyAudioReceiver: huy receiver dong khi service bi giai phong.
+    private fun unregisterNoisyAudioReceiver() {
+        if (!noisyReceiverRegistered) return
+        unregisterReceiver(noisyAudioReceiver)
+        noisyReceiverRegistered = false
     }
 
     // attachPlayerListener: cập nhật notification và state khi player thay đổi.
@@ -276,9 +313,21 @@ class MusicService : Service(), PlayerController {
     }
 
     // hideNotification: xóa notification và bỏ foreground service.
-    @Suppress("DEPRECATION")
     private fun hideNotification() {
-        stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        stopForegroundCompat(removeNotification = true)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+    }
+
+    // stopForegroundCompat: gom xử lý foreground service tương thích theo phiên bản Android.
+    @Suppress("DEPRECATION")
+    private fun stopForegroundCompat(removeNotification: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(
+                if (removeNotification) Service.STOP_FOREGROUND_REMOVE
+                else Service.STOP_FOREGROUND_DETACH
+            )
+        } else {
+            stopForeground(removeNotification)
+        }
     }
 }

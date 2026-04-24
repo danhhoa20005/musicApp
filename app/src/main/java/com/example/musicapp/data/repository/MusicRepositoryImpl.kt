@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.data.repository
 
 import com.example.musicapp.data.artist.ArtistCoverProvider
@@ -34,6 +35,13 @@ class MusicRepositoryImpl(
                 .filter { it.lastPlayedAt > 0L }
                 .sortedByDescending { it.lastPlayedAt }
         }
+    }
+
+    // observeSongsByArtist: lọc bài hát theo nghệ sĩ từ cache hiện tại.
+    override fun observeSongsByArtist(artistName: String): Flow<List<Song>> = songsState.map { songs ->
+        songs
+            .filter { song -> song.artist == artistName }
+            .sortedByDescending { it.dateAddedSec }
     }
 
     // observeArtists: trả về flow nghệ sĩ đã gom nhóm từ danh sách bài hát.

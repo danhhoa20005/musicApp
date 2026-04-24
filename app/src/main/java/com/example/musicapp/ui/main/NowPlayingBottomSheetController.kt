@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.main
 
 import android.view.View
@@ -9,9 +10,9 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.example.musicapp.R
 import com.example.musicapp.databinding.ActivityMainBinding
+import com.example.musicapp.di.appContainerInstance
 import com.example.musicapp.presentation.viewmodel.NowPlayingViewModel
 import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
-import com.example.musicapp.ui.common.appContainer
 import com.example.musicapp.ui.player.PlayerFragment
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import kotlinx.coroutines.launch
@@ -121,7 +122,7 @@ class NowPlayingBottomSheetController(
 
     // observeState: collect flow từ ViewModel và cập nhật mini player.
     private fun observeState() {
-        val appContainer = activity.appContainer()
+        val appContainer = appContainerInstance(activity)
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {

@@ -1,3 +1,4 @@
+/** MusicApp: mô tả ngắn vai trò của file. */
 package com.example.musicapp.ui.main
 
 import android.content.ComponentName
@@ -16,11 +17,11 @@ import androidx.core.view.updatePadding
 import androidx.navigation.fragment.NavHostFragment
 import com.example.musicapp.R
 import com.example.musicapp.databinding.ActivityMainBinding
+import com.example.musicapp.di.appContainerInstance
 import com.example.musicapp.domain.player.PlayerController
 import com.example.musicapp.player.MusicService
 import com.example.musicapp.presentation.viewmodel.NowPlayingViewModel
 import com.example.musicapp.presentation.viewmodel.ServiceConnectionViewModel
-import com.example.musicapp.ui.common.appContainer
 
 // MainActivity: chứa navigation và điều khiển bind MusicService.
 class MainActivity : AppCompatActivity() {
@@ -86,7 +87,7 @@ class MainActivity : AppCompatActivity() {
 
     // bindDependencies: tiêm tay dependency từ AppContainer vào ViewModel.
     private fun bindDependencies() {
-        nowVM.bindDependencies(appContainer().updateFavoriteUseCase)
+        nowVM.bindDependencies(appContainerInstance(this).updateFavoriteUseCase)
     }
 
     // requestRuntimePermissions: gom quyền theo phiên bản Android.
